@@ -8,13 +8,29 @@ A Flutter app that starts and stops bike and bicycle rides automatically, logs G
 | --- | --- |
 | `mobile/` | Flutter app for Android and iOS (Flutter 3.50.1, pinned with FVM in `mobile/.fvmrc`) |
 | `backend/` | Django + Django REST Framework + GeoDjango API and admin panel |
-| `docker-compose.yml` | PostgreSQL with PostGIS, and the backend, started with one command |
+| `docker/db/` | PostgreSQL 17 + PostGIS image (native on Apple Silicon and Intel) |
+| `docker-compose.yml` | The database and the backend, started with one command |
 
 ## Quick start
 
 ### Backend
 
-Coming with the backend.
+Needs Docker (Docker Desktop or OrbStack).
+
+```bash
+docker compose up --build
+```
+
+- API: http://localhost:8000/api/
+- Admin panel: http://localhost:8000/admin/ (username `admin@example.com`, password `admin12345`)
+
+The defaults live in `docker-compose.yml`; copy `.env.example` to `.env` to change them.
+
+Run the backend tests:
+
+```bash
+docker compose run --rm web pytest
+```
 
 ### Mobile app
 
@@ -23,6 +39,47 @@ cd mobile
 fvm flutter pub get   # or plain `flutter` if your Flutter is 3.50.1
 fvm flutter run
 ```
+
+## API
+
+Every ride endpoint needs the header `Authorization: Token <token>`. Each write is idempotent, so the app can retry any request after a dropped connection.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/api/auth/register/` | `{email, password, name}` → `{token, rider}` |
+| `POST` | `/api/auth/login/` | `{email, password}` → `{token, rider}` |
+| `GET` | `/api/auth/me/` | The signed-in rider (checks a saved token) |
+| `GET` | `/api/health/` | Reachability check, no token needed |
+| `GET` | `/api/rides/` | The rider's own rides, newest first, 50 per page |
+| `GET`, `PUT` | `/api/rides/{uuid}/` | Read a ride, or create/update it (upsert on the UUID the phone generated) |
+| `POST` | `/api/rides/{uuid}/points/` | Up to 500 points; points already stored are skipped → `{accepted, duplicates}` |
+
+Start or finish a ride:
+
+```json
+PUT /api/rides/7f3c9a2e-4b1d-4c8e-9f6a-2d5e8b1c0a47/
+{
+  "started_at": "2026-12-19T04:12:05.120Z",
+  "ended_at": "2026-12-19T04:42:10.000Z",
+  "status": "completed",
+  "start_mode": "auto",
+  "end_mode": "auto"
+}
+```
+
+Upload points:
+
+```json
+POST /api/rides/7f3c9a2e-4b1d-4c8e-9f6a-2d5e8b1c0a47/points/
+{
+  "points": [
+    {"recorded_at": "2026-12-19T04:12:05.120Z", "lat": 23.0225, "lng": 72.5714,
+     "accuracy_m": 6.5, "speed_mps": 4.2, "heading_deg": 87.0, "altitude_m": 53.1}
+  ]
+}
+```
+
+When a ride completes, PostGIS builds its route from the points in time order and measures it on the WGS 84 ellipsoid (`backend/rides/stats.py`). Points that arrive after completion update the stats.
 
 ## Architecture and decisions
 

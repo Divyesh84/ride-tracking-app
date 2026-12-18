@@ -1,0 +1,42 @@
+# Starts PostgreSQL + PostGIS and the Django backend:
+#   docker compose up --build
+# API: http://localhost:8000/api/   Admin: http://localhost:8000/admin/
+# Every ${VAR:-default} below can be overridden in a .env file (see .env.example).
+
+services:
+  db:
+    build: ./docker/db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-rides}
+      POSTGRES_USER: ${POSTGRES_USER:-rides}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rides}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build: ./backend
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-dev-insecure-secret-key-change-me}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-1}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-*}
+      DJANGO_CSRF_TRUSTED_ORIGINS: ${DJANGO_CSRF_TRUSTED_ORIGINS:-}
+      DJANGO_ADMIN_EMAIL: ${DJANGO_ADMIN_EMAIL:-admin@example.com}
+      DJANGO_ADMIN_PASSWORD: ${DJANGO_ADMIN_PASSWORD:-admin12345}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:-rides}
+      POSTGRES_USER: ${POSTGRES_USER:-rides}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rides}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
