@@ -26,6 +26,14 @@ docker compose up --build
 
 The defaults live in `docker-compose.yml`; copy `.env.example` to `.env` to change them.
 
+To see the admin panel before recording a real ride, load a demo rider with three completed rides:
+
+```bash
+docker compose exec web python manage.py seed_demo
+```
+
+In the admin, **Riders** lists each rider's completed rides and total distance, with a link to their rides. **Rides** shows completed rides by default (filter by status, start and end mode, or date), and each ride's page draws its route on an OpenStreetMap map. Rides are read-only there, since only the app creates them.
+
 Run the backend tests:
 
 ```bash
