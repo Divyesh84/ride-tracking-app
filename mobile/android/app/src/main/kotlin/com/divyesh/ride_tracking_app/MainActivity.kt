@@ -1,4 +1,4 @@
-package com.example.ride_tracking_app
+package com.divyesh.ride_tracking_app
 
 import io.flutter.embedding.android.FlutterActivity
 
