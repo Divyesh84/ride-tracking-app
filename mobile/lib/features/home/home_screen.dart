@@ -1,11 +1,15 @@
-import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ride_tracking_app/core/dependencies.dart';
 import 'package:ride_tracking_app/core/format.dart';
+import 'package:ride_tracking_app/core/haptics.dart';
+import 'package:ride_tracking_app/core/theme.dart';
 import 'package:ride_tracking_app/features/auth/auth_cubit.dart';
 import 'package:ride_tracking_app/features/history/history_screen.dart';
+import 'package:ride_tracking_app/features/home/hold_button.dart';
+import 'package:ride_tracking_app/features/home/ride_gauge.dart';
 import 'package:ride_tracking_app/features/rides/ride_store.dart';
 import 'package:ride_tracking_app/features/sync/sync_cubit.dart';
 import 'package:ride_tracking_app/features/tracking/ride_detector.dart';
@@ -21,10 +25,16 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+  late DetectorPhase _lastPhase;
+
+  /// Set when the rider holds Stop, so the end of that ride doesn't vibrate twice.
+  bool _stoppedByRider = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _lastPhase = context.read<TrackingCubit>().state.phase;
   }
 
   @override
@@ -40,6 +50,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       context.read<TrackingCubit>().refreshLocation();
       context.read<SyncCubit>().syncNow();
     }
+  }
+
+  /// Vibrates when the app changes ride state on its own. Changes the rider
+  /// caused with a button already vibrated when the button was used.
+  void _onPhaseChanged(BuildContext context, TrackingState state) {
+    final previous = _lastPhase;
+    _lastPhase = state.phase;
+    // A ride picked up again at launch isn't news.
+    if (state.starting) return;
+    if (state.phase == DetectorPhase.riding && previous != DetectorPhase.riding) {
+      if (!state.manualRide) RideHaptics.rideDetected();
+    } else if (previous == DetectorPhase.riding) {
+      if (!_stoppedByRider) RideHaptics.rideEndedAutomatically();
+      _stoppedByRider = false;
+    } else if (state.phase == DetectorPhase.maybeMoving) {
+      RideHaptics.movementSeen();
+    }
+  }
+
+  void _stopRide() {
+    _stoppedByRider = true;
+    context.read<TrackingCubit>().stopRide();
   }
 
   Future<void> _signOut() async {
@@ -69,7 +101,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         content: const Text('Ride tracking stops until you sign in again.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Sign out')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Sign out')),
         ],
       ),
     );
@@ -81,276 +113,223 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Ride Tracker'),
-        actions: [
-          IconButton(
-            tooltip: 'Ride history',
-            icon: const Icon(Icons.history),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const HistoryScreen()),
-            ),
-          ),
-          PopupMenuButton<_MenuAction>(
-            onSelected: (action) {
-              switch (action) {
-                case _MenuAction.uploadNow:
-                  context.read<SyncCubit>().syncNow();
-                case _MenuAction.signOut:
-                  _signOut();
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: _MenuAction.uploadNow, child: Text('Upload now')),
-              PopupMenuItem(value: _MenuAction.signOut, child: Text('Sign out')),
-            ],
-          ),
-        ],
-      ),
-      body: BlocBuilder<TrackingCubit, TrackingState>(
-        builder: (context, tracking) => ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (tracking.problem != null) ...[
-              _LocationProblemCard(problem: tracking.problem!),
-              const SizedBox(height: 12),
-            ] else if (!tracking.starting && !tracking.preciseLocation) ...[
-              const _NoticeCard(
-                icon: Icons.gps_not_fixed,
-                text: 'Precise location is off, so rides may be recorded inaccurately. '
-                    'Turn on Precise Location for this app in Settings.',
+    return BlocListener<TrackingCubit, TrackingState>(
+      listenWhen: (previous, current) => previous.phase != current.phase,
+      listener: _onPhaseChanged,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Ride Tracker'),
+          actions: [
+            IconButton(
+              tooltip: 'Ride history',
+              icon: const Icon(Icons.history),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const HistoryScreen()),
               ),
-              const SizedBox(height: 12),
-            ],
-            _RideCard(state: tracking),
-            const SizedBox(height: 16),
-            _RideButton(state: tracking),
-            const SizedBox(height: 16),
-            const _SyncCard(),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _RideCard extends StatelessWidget {
-  const _RideCard({required this.state});
-
-  final TrackingState state;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final (IconData icon, String title, String detail) = switch (state.phase) {
-      _ when state.starting => (Icons.hourglass_empty, 'Getting ready', 'Checking location access.'),
-      DetectorPhase.waiting => (
-          Icons.pedal_bike,
-          'Waiting for a ride',
-          'Start riding and the ride is recorded on its own, or tap Start ride.',
-        ),
-      DetectorPhase.maybeMoving => (
-          Icons.directions_bike,
-          'Movement detected',
-          'A ride starts after 20 seconds of riding.',
-        ),
-      DetectorPhase.riding => (
-          Icons.directions_bike,
-          'Riding',
-          state.manualRide
-              ? 'Started with the button. Tap Stop ride when you finish.'
-              : 'Started automatically. It stops after 3 minutes without moving.',
-        ),
-    };
-    final startedAt = state.rideStartedAt;
-    final speed = state.speedKmh;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 32, color: theme.colorScheme.primary),
-                const SizedBox(width: 12),
-                Expanded(child: Text(title, style: theme.textTheme.headlineSmall)),
+            ),
+            PopupMenuButton<_MenuAction>(
+              onSelected: (action) {
+                switch (action) {
+                  case _MenuAction.uploadNow:
+                    context.read<SyncCubit>().syncNow();
+                  case _MenuAction.signOut:
+                    _signOut();
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: _MenuAction.uploadNow, child: Text('Upload now')),
+                PopupMenuItem(value: _MenuAction.signOut, child: Text('Sign out')),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(detail, style: theme.textTheme.bodyMedium),
-            if (state.riding && startedAt != null) ...[
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(child: _Stat(label: 'Time', child: _ElapsedText(since: startedAt))),
-                  Expanded(child: _Stat(label: 'Distance', child: Text(formatDistance(state.distanceM)))),
-                  Expanded(
-                    child: _Stat(
-                      label: 'Speed',
-                      child: Text(speed == null ? '–' : '${speed.toStringAsFixed(1)} km/h'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
           ],
+        ),
+        body: BlocBuilder<TrackingCubit, TrackingState>(
+          builder: (context, tracking) => LayoutBuilder(
+            builder: (context, constraints) => ListView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+              children: [
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment.topCenter,
+                  child: _Notice(state: tracking),
+                ),
+                const SizedBox(height: 8),
+                Center(
+                  child: RideGauge(state: tracking, diameter: math.min(constraints.maxWidth - 48, 320.0)),
+                ),
+                _RideCaption(state: tracking),
+                const SizedBox(height: 28),
+                _RideControl(state: tracking, onStop: _stopRide),
+                const SizedBox(height: 20),
+                const _SyncStatus(),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _Stat extends StatelessWidget {
-  const _Stat({required this.label, required this.child});
+/// One line under the gauge, only while riding: how the ride started and how it will end.
+class _RideCaption extends StatelessWidget {
+  const _RideCaption({required this.state});
 
-  final String label;
-  final Widget child;
+  final TrackingState state;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: theme.textTheme.labelMedium),
-        const SizedBox(height: 4),
-        DefaultTextStyle.merge(style: theme.textTheme.titleLarge, child: child),
-      ],
+    final String? text = state.riding
+        ? (state.manualRide
+            ? 'Started with Start ride. Ends when you stop it, or after 3 minutes without moving.'
+            : 'Started automatically. Ends after 3 minutes without moving.')
+        : null;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      child: text == null
+          ? const SizedBox(height: 20, width: double.infinity)
+          : Text(
+              text,
+              key: ValueKey(text),
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: context.rideColors.muted),
+            ),
     );
   }
 }
 
-/// Time since [since], updated every second.
-class _ElapsedText extends StatefulWidget {
-  const _ElapsedText({required this.since});
+class _RideControl extends StatelessWidget {
+  const _RideControl({required this.state, required this.onStop});
 
-  final DateTime since;
-
-  @override
-  State<_ElapsedText> createState() => _ElapsedTextState();
-}
-
-class _ElapsedTextState extends State<_ElapsedText> {
-  late final Timer _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
-  }
-
-  @override
-  void dispose() {
-    _timer.cancel();
-    super.dispose();
-  }
+  final TrackingState state;
+  final VoidCallback onStop;
 
   @override
   Widget build(BuildContext context) {
-    final elapsed = DateTime.now().toUtc().difference(widget.since);
-    return Text(formatDuration(elapsed.isNegative ? Duration.zero : elapsed));
+    final tracking = context.read<TrackingCubit>();
+    final colors = context.rideColors;
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 250),
+      child: state.riding
+          ? HoldToConfirmButton(
+              key: const ValueKey('stop'),
+              label: 'Hold to stop ride',
+              holdingLabel: 'Keep holding',
+              icon: Icons.stop_rounded,
+              color: colors.stop,
+              onColor: colors.onSignal,
+              onConfirmed: onStop,
+            )
+          : SizedBox(
+              key: const ValueKey('start'),
+              width: double.infinity,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: colors.riding, foregroundColor: colors.onSignal),
+                onPressed: state.canPressButton
+                    ? () {
+                        RideHaptics.startTapped();
+                        tracking.startRide();
+                      }
+                    : null,
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Start ride'),
+              ),
+            ),
+    );
   }
 }
 
-class _RideButton extends StatelessWidget {
-  const _RideButton({required this.state});
+/// A location problem (with the way to fix it) or the precise-location warning.
+class _Notice extends StatelessWidget {
+  const _Notice({required this.state});
 
   final TrackingState state;
 
   @override
   Widget build(BuildContext context) {
     final tracking = context.read<TrackingCubit>();
-    final colors = Theme.of(context).colorScheme;
-    return FilledButton.icon(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size.fromHeight(56),
-        backgroundColor: state.riding ? colors.error : null,
-        foregroundColor: state.riding ? colors.onError : null,
-      ),
-      onPressed: state.canPressButton ? (state.riding ? tracking.stopRide : tracking.startRide) : null,
-      icon: Icon(state.riding ? Icons.stop : Icons.play_arrow),
-      label: Text(state.riding ? 'Stop ride' : 'Start ride'),
-    );
+    final problem = state.problem;
+    if (problem != null) {
+      final (String text, String action, VoidCallback onPressed) = switch (problem) {
+        LocationProblem.permissionNeeded => (
+            'Ride Tracker needs your location to detect and record rides, including with the phone in your pocket.',
+            'Allow location',
+            tracking.requestPermission,
+          ),
+        LocationProblem.permissionDeniedForever => (
+            'Location access is off for Ride Tracker. Turn it on in Settings to record rides.',
+            'Open Settings',
+            tracking.openSettings,
+          ),
+        LocationProblem.serviceOff => (
+            'Location services are off. Turn them on to record rides.',
+            'Turn on location',
+            tracking.openSettings,
+          ),
+      };
+      return _NoticeBox(icon: Icons.location_off, text: text, action: action, onAction: onPressed);
+    }
+    if (!state.starting && !state.preciseLocation) {
+      return const _NoticeBox(
+        icon: Icons.gps_not_fixed,
+        text: 'Precise location is off, so routes will be rough. Turn on Precise Location for Ride Tracker in Settings.',
+      );
+    }
+    return const SizedBox(width: double.infinity);
   }
 }
 
-class _LocationProblemCard extends StatelessWidget {
-  const _LocationProblemCard({required this.problem});
-
-  final LocationProblem problem;
-
-  @override
-  Widget build(BuildContext context) {
-    final tracking = context.read<TrackingCubit>();
-    final (String text, String action, VoidCallback onPressed) = switch (problem) {
-      LocationProblem.permissionNeeded => (
-          'Ride Tracker needs your location to detect and record rides, including when the phone is in your pocket.',
-          'Allow location',
-          tracking.requestPermission,
-        ),
-      LocationProblem.permissionDeniedForever => (
-          'Location access is turned off for Ride Tracker. Turn it on in Settings to record rides.',
-          'Open Settings',
-          tracking.openSettings,
-        ),
-      LocationProblem.serviceOff => (
-          'Location services are off. Turn them on to record rides.',
-          'Turn on location',
-          tracking.openSettings,
-        ),
-    };
-    return _NoticeCard(
-      icon: Icons.location_off,
-      text: text,
-      action: FilledButton.tonal(onPressed: onPressed, child: Text(action)),
-    );
-  }
-}
-
-class _NoticeCard extends StatelessWidget {
-  const _NoticeCard({required this.icon, required this.text, this.action});
+class _NoticeBox extends StatelessWidget {
+  const _NoticeBox({required this.icon, required this.text, this.action, this.onAction});
 
   final IconData icon;
   final String text;
-  final Widget? action;
+  final String? action;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Card(
-      color: colors.secondaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(icon, color: colors.onSecondaryContainer),
-                const SizedBox(width: 12),
-                Expanded(child: Text(text, style: TextStyle(color: colors.onSecondaryContainer))),
-              ],
-            ),
-            if (action != null) ...[
-              const SizedBox(height: 12),
-              Align(alignment: Alignment.centerRight, child: action),
+    final colors = context.rideColors;
+    final theme = Theme.of(context);
+    final action = this.action;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      decoration: BoxDecoration(
+        color: colors.waiting.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, color: colors.waiting),
+              const SizedBox(width: 12),
+              Expanded(child: Text(text, style: theme.textTheme.bodyMedium)),
             ],
-          ],
-        ),
+          ),
+          if (action != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(onPressed: onAction, child: Text(action)),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _SyncCard extends StatelessWidget {
-  const _SyncCard();
+/// What still has to reach the server, in one quiet line.
+class _SyncStatus extends StatelessWidget {
+  const _SyncStatus();
 
   @override
   Widget build(BuildContext context) {
+    final colors = context.rideColors;
+    final theme = Theme.of(context);
     return BlocBuilder<SyncCubit, SyncState>(
       builder: (context, sync) {
         final backlog = sync.backlog;
@@ -364,30 +343,97 @@ class _SyncCard extends StatelessWidget {
         }
         final lastSyncedAt = sync.lastSyncedAt;
         final String? subtitle = !sync.online
-            ? "You're offline. Rides are saved on this phone and upload when you're back online."
-            : sync.problem ?? (lastSyncedAt == null ? null : 'Last upload ${formatDateTime(lastSyncedAt)}');
+            ? "You're offline. Rides are kept on this phone until you're back online."
+            : sync.problem ?? (lastSyncedAt == null ? null : 'Last upload at ${formatTime(lastSyncedAt)}');
+        final IconData icon = !sync.online
+            ? Icons.cloud_off_outlined
+            : backlog.isEmpty
+                ? Icons.cloud_done_outlined
+                : Icons.cloud_upload_outlined;
 
-        return Card(
-          child: ListTile(
-            leading: Icon(
-              !sync.online
-                  ? Icons.cloud_off
-                  : backlog.isEmpty
-                      ? Icons.cloud_done
-                      : Icons.cloud_upload,
-            ),
-            title: Text(title),
-            subtitle: subtitle == null ? null : Text(subtitle),
-            trailing: sync.syncing
-                ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                : IconButton(
-                    tooltip: 'Upload now',
-                    icon: const Icon(Icons.sync),
-                    onPressed: context.read<SyncCubit>().syncNow,
-                  ),
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 10, 6, 10),
+          decoration: BoxDecoration(
+            border: Border.all(color: colors.track),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              _SyncIcon(icon: icon, spinning: sync.syncing, color: backlog.isEmpty ? colors.muted : colors.detecting),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      layoutBuilder: (current, previous) => Stack(
+                        alignment: Alignment.centerLeft,
+                        children: [...previous, ?current],
+                      ),
+                      child: Text(title, key: ValueKey(title), style: theme.textTheme.titleSmall),
+                    ),
+                    if (subtitle != null)
+                      Text(subtitle, style: theme.textTheme.bodySmall?.copyWith(color: colors.muted)),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: sync.syncing ? null : context.read<SyncCubit>().syncNow,
+                child: const Text('Upload now'),
+              ),
+            ],
           ),
         );
       },
+    );
+  }
+}
+
+/// The upload icon, turning while an upload runs.
+class _SyncIcon extends StatefulWidget {
+  const _SyncIcon({required this.icon, required this.spinning, required this.color});
+
+  final IconData icon;
+  final bool spinning;
+  final Color color;
+
+  @override
+  State<_SyncIcon> createState() => _SyncIconState();
+}
+
+class _SyncIconState extends State<_SyncIcon> with SingleTickerProviderStateMixin {
+  late final AnimationController _turns = AnimationController(vsync: this, duration: const Duration(seconds: 1));
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.spinning) _turns.repeat();
+  }
+
+  @override
+  void didUpdateWidget(_SyncIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.spinning && !_turns.isAnimating) {
+      _turns.repeat();
+    } else if (!widget.spinning && _turns.isAnimating) {
+      _turns
+        ..stop()
+        ..value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _turns.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RotationTransition(
+      turns: _turns,
+      child: Icon(widget.spinning ? Icons.sync : widget.icon, color: widget.color),
     );
   }
 }

@@ -13,3 +13,10 @@ double distanceMetres(double lat1, double lng1, double lat2, double lng2) {
 }
 
 double _radians(double degrees) => degrees * math.pi / 180;
+
+/// Evenly spaced items, at most [max] of them, always keeping the first and last.
+List<T> thinOut<T>(List<T> items, int max) {
+  if (items.length <= max || max < 2) return items;
+  final step = (items.length - 1) / (max - 1);
+  return [for (var i = 0; i < max; i++) items[(i * step).round()]];
+}

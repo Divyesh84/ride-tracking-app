@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ride_tracking_app/features/rides/geo.dart';
 import 'package:ride_tracking_app/features/rides/models.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -18,6 +19,9 @@ abstract interface class RideStore {
   Future<LocalRide?> activeRide();
 
   Future<GpsFix?> lastFix(String rideId);
+
+  /// The ride's fixes in time order, thinned to at most [maxPoints] for drawing.
+  Future<List<GpsFix>> fixesForRide(String rideId, {int maxPoints = 300});
 
   /// All rides, newest first.
   Future<List<LocalRide>> allRides();
@@ -190,6 +194,17 @@ class SqfliteRideStore implements RideStore {
       limit: 1,
     );
     return rows.isEmpty ? null : _pointFromRow(rows.first).fix;
+  }
+
+  @override
+  Future<List<GpsFix>> fixesForRide(String rideId, {int maxPoints = 300}) async {
+    final rows = await _db.query(
+      'points',
+      where: 'ride_id = ?',
+      whereArgs: [rideId],
+      orderBy: 'recorded_at',
+    );
+    return thinOut([for (final row in rows) _pointFromRow(row).fix], maxPoints);
   }
 
   @override

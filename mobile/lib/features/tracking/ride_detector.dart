@@ -91,6 +91,10 @@ class RideDetector {
 
   bool get isManualRide => _phase == DetectorPhase.riding && _manualRide;
 
+  /// When the movement that may become a ride began; null unless [phase] is maybeMoving.
+  DateTime? get movingSince =>
+      _phase == DetectorPhase.maybeMoving && _candidateFixes.isNotEmpty ? _candidateFixes.first.time : null;
+
   /// Handles a fix from the location stream.
   List<RideEvent> onFix(GpsFix fix) {
     final speed = _acceptedSpeed(fix);

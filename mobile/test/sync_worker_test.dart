@@ -205,6 +205,10 @@ class FakeRideStore implements RideStore {
   }
 
   @override
+  Future<List<GpsFix>> fixesForRide(String rideId, {int maxPoints = 300}) async =>
+      [for (final point in points.where((point) => point.rideId == rideId)) point.fix];
+
+  @override
   Future<List<LocalRide>> allRides() async => rides.values.toList();
 
   @override

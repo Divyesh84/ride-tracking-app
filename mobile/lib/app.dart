@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ride_tracking_app/core/api/api_client.dart';
 import 'package:ride_tracking_app/core/dependencies.dart';
 import 'package:ride_tracking_app/core/session/session_store.dart';
+import 'package:ride_tracking_app/core/theme.dart';
 import 'package:ride_tracking_app/features/auth/auth_cubit.dart';
 import 'package:ride_tracking_app/features/auth/login_screen.dart';
 import 'package:ride_tracking_app/features/home/home_screen.dart';
@@ -22,7 +23,9 @@ class RideTrackingApp extends StatelessWidget {
       create: (_) => AuthCubit(api: getIt<ApiClient>(), session: getIt<SessionStore>())..restore(),
       child: MaterialApp(
         title: 'Ride Tracker',
-        theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal)),
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: ThemeMode.system,
         home: const _AuthGate(),
       ),
     );

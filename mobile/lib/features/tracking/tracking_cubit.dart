@@ -22,6 +22,8 @@ class TrackingState extends Equatable {
     this.manualRide = false,
     this.distanceM = 0,
     this.speedKmh,
+    this.movingSince,
+    this.startAfter = const Duration(seconds: 20),
   });
 
   final bool starting;
@@ -35,14 +37,30 @@ class TrackingState extends Equatable {
   final double distanceM;
   final double? speedKmh;
 
+  /// When the current movement began, while a ride is being detected.
+  final DateTime? movingSince;
+
+  /// How long movement must last before a ride starts.
+  final Duration startAfter;
+
   bool get riding => phase == DetectorPhase.riding;
 
   /// Start needs location; Stop is always possible during a ride.
   bool get canPressButton => riding || (!starting && problem == null);
 
   @override
-  List<Object?> get props =>
-      [starting, problem, preciseLocation, phase, rideStartedAt, manualRide, distanceM, speedKmh];
+  List<Object?> get props => [
+        starting,
+        problem,
+        preciseLocation,
+        phase,
+        rideStartedAt,
+        manualRide,
+        distanceM,
+        speedKmh,
+        movingSince,
+        startAfter,
+      ];
 }
 
 /// Runs for as long as the rider is signed in: feeds location fixes and clock
@@ -275,6 +293,8 @@ class TrackingCubit extends Cubit<TrackingState> {
         manualRide: _detector.isManualRide,
         distanceM: riding ? _distanceM : 0,
         speedKmh: _speedKmh,
+        movingSince: _detector.movingSince,
+        startAfter: _detector.config.startAfter,
       ),
     );
   }

@@ -177,4 +177,17 @@ void main() {
 
     expect(events.whereType<RideEnded>().single.endedAt, t0);
   });
+
+  test('reports when the movement being checked began, for the countdown on screen', () {
+    final detector = RideDetector();
+    expect(detector.movingSince, isNull);
+
+    feed(detector, riding(from: 0, to: 10));
+    expect(detector.phase, DetectorPhase.maybeMoving);
+    expect(detector.movingSince, t0);
+
+    feed(detector, riding(from: 15, to: 20));
+    expect(detector.phase, DetectorPhase.riding);
+    expect(detector.movingSince, isNull);
+  });
 }
