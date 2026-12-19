@@ -1,5 +1,7 @@
 # Ride Tracking App
 
+**Walkthrough video:** [Watch on Google Drive](https://drive.google.com/file/d/1VxovwF8BTXGCQOqkdYIxQvMpkqAeCLqB/view?usp=sharing)
+
 A Flutter app that starts and stops bike and bicycle rides automatically, logs GPS coordinates to a Django backend, keeps working offline, and an admin panel where staff review each rider's completed rides.
 
 ## Repository layout
