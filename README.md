@@ -102,10 +102,63 @@ POST /api/rides/7f3c9a2e-4b1d-4c8e-9f6a-2d5e8b1c0a47/points/
 
 When a ride completes, PostGIS builds its route from the points in time order and measures it on the WGS 84 ellipsoid (`backend/rides/stats.py`). Points that arrive after completion update the stats.
 
-## Architecture and decisions
+## How it works
 
-Coming soon.
+The app is local-first: every GPS fix is saved in SQLite on the phone, and a sync worker uploads whatever is waiting. Being offline just means the queue grows.
+
+```
+Phone (Flutter)                                          Backend (Docker Compose)
+location stream → ride detector → SQLite outbox → sync worker ──HTTPS──▶ Django REST API → PostgreSQL + PostGIS
+                                                                          Django admin ◀── staff in a browser
+```
+
+**Automatic start and stop** (`mobile/lib/features/tracking/ride_detector.dart`)
+
+- A ride starts after 20 s above 10 km/h. The fixes from those 20 s become its first points.
+- It stops after 3 minutes below 3 km/h, so a traffic signal doesn't split a ride. The end time is the last moving fix.
+- Fixes less accurate than 30 m, and jumps implying more than 150 km/h, are ignored.
+- Manual rides: auto-stop arms only after the first movement. After Stop, auto-start waits until the phone has been still for 60 s.
+- Tracking starts when the app opens and continues with the screen off, through an Android location foreground service and iOS background location updates. Because it starts in the foreground, "while using the app" permission is enough.
+
+**Offline and sync** (`mobile/lib/features/sync/`)
+
+- Rides get a UUID on the phone, so they exist before the server sees them.
+- Upload order: the ride (an idempotent PUT), then its points in batches of up to 500 (duplicates skipped by a unique constraint), then its completion. Every request is safe to retry.
+- Uploads run every 30 s, when the network comes back, when a ride starts or ends, and when the app returns to the front. Failures back off from 5 s to 5 minutes.
+- A ride left active when the app was killed is closed at its last point on the next launch (`end_mode: recovered`).
+
+**Backend** (`backend/`): when a ride completes, PostGIS builds its route and measures it on the WGS 84 ellipsoid; late points trigger a recompute.
+
+## Decisions
+
+| Area | Choice | Why |
+| --- | --- | --- |
+| Backend | Django + DRF + GeoDjango | Rider auth, the admin panel and geospatial support are part of the framework, so most of the one-day timebox went to the app |
+| Database | PostgreSQL + PostGIS | Riders, rides and points are relational; unique constraints make retried uploads exactly-once; PostGIS gives geodesic distance and route lines |
+| Admin panel | Django admin with a Leaflet map | Login, lists, filters and search out of the box, where a separate panel would have cost 3–4 hours |
+| Ride detection | GPS speed rules | Behaves the same on Android and iOS, and can be tested with simulated routes |
+| App state | flutter_bloc + get_it | Ride state changes on events (fixes, timer ticks, buttons); the detector itself is plain Dart and unit-tested |
+| Local storage | sqflite | The outbox needs ordered queries, such as "the oldest waiting points of one ride" |
+
+## Tests
+
+- Backend: 36 pytest tests against PostGIS (`docker compose run --rm web pytest`): idempotent uploads, ownership, geodesic distance, late points, admin pages.
+- Mobile: `fvm flutter test` covers the ride detector's rules and the sync worker's order, retries and failure handling.
+
+## Known limitations
+
+- Rides are detected while the app is running (opened, not force-closed); a ride can't start while the app is closed.
+- GPS stays on while waiting for a ride, which costs battery.
+- A car or bus ride counts as a ride: speed alone can't tell vehicles apart.
+- Some Android phones (Xiaomi, Oppo, Vivo) stop background apps unless battery optimisation is turned off for the app.
+- The auth token is stored with `shared_preferences`, not the Keychain or Keystore.
+- The backend address is fixed at build time (`--dart-define=API_BASE_URL=...`).
+- `connectivity_plus` is pinned to 7.3.1, because newer versions conflict with geolocator's Linux plugin; `compileSdk` is 37 for `permission_handler` 13.
 
 ## Future scope
 
-Coming soon.
+- **Detection and battery:** activity recognition (Android) and Core Motion (iOS) to keep GPS off until the rider moves; starting rides while the app is closed; adaptive sampling and path smoothing; telling bicycles, motorbikes and cars apart.
+- **Reliability:** background uploads after the app is closed (WorkManager, BGTaskScheduler); a prompt to exempt the app from battery optimisation; compressed upload batches.
+- **Backend and data:** spatial indexes and queries (rides through an area, heatmaps); route simplification for long rides; partitioning or TimescaleDB as points grow; Celery for post-ride processing; JWT with refresh tokens; data retention and export.
+- **Admin and product:** live tracking of active rides; an analytics dashboard; ride history from the server in the app; a server address setting in the app.
+- **Security and operations:** token in the Keychain/Keystore; cloud deployment with CI/CD; error reporting and monitoring.
