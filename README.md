@@ -129,17 +129,6 @@ location stream → ride detector → SQLite outbox → sync worker ──HTTPS�
 
 **Backend** (`backend/`): when a ride completes, PostGIS builds its route and measures it on the WGS 84 ellipsoid; late points trigger a recompute.
 
-## Decisions
-
-| Area | Choice | Why |
-| --- | --- | --- |
-| Backend | Django + DRF + GeoDjango | Rider auth, the admin panel and geospatial support are part of the framework, so most of the one-day timebox went to the app |
-| Database | PostgreSQL + PostGIS | Riders, rides and points are relational; unique constraints make retried uploads exactly-once; PostGIS gives geodesic distance and route lines |
-| Admin panel | Django admin with a Leaflet map | Login, lists, filters and search out of the box, where a separate panel would have cost 3–4 hours |
-| Ride detection | GPS speed rules | Behaves the same on Android and iOS, and can be tested with simulated routes |
-| App state | flutter_bloc + get_it | Ride state changes on events (fixes, timer ticks, buttons); the detector itself is plain Dart and unit-tested |
-| Local storage | sqflite | The outbox needs ordered queries, such as "the oldest waiting points of one ride" |
-
 ## Tests
 
 - Backend: 36 pytest tests against PostGIS (`docker compose run --rm web pytest`): idempotent uploads, ownership, geodesic distance, late points, admin pages.
