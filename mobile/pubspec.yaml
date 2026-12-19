@@ -1,7 +1,7 @@
 name: ride_tracking_app
-description: "A new Flutter project."
+description: "Detects bike and bicycle rides automatically and logs them to the ride tracking backend, online or offline."
 publish_to: 'none'
-version: 0.1.0+1
+version: 1.0.0+1
 
 environment:
   sdk: ^3.14.0
@@ -9,7 +9,19 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  material_ui: ^1.1.0
+  material_ui: ^1.14.0
+  # Pinned: 7.3.2+ needs dbus ^0.8 (via nm 0.6), but geolocator's Linux plugin
+  # still needs dbus ^0.7, so pub can't resolve both.
+  connectivity_plus: 7.3.1
+  dio: ^5.11.1
+  equatable: ^2.1.0
+  flutter_bloc: ^9.1.2
+  geolocator: ^14.1.2
+  get_it: ^9.3.0
+  permission_handler: ^13.0.2
+  shared_preferences: ^2.5.6
+  sqflite: ^2.4.7
+  uuid: ^4.7.0
 
 dev_dependencies:
   flutter_test:

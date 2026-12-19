@@ -45,8 +45,21 @@ docker compose run --rm web pytest
 ```bash
 cd mobile
 fvm flutter pub get   # or plain `flutter` if your Flutter is 3.50.1
+fvm flutter test
 fvm flutter run
 ```
+
+On an emulator or simulator the app talks to the backend on your Mac: the Android emulator at `http://10.0.2.2:8000`, the iOS Simulator at `http://localhost:8000`. The login screen shows which address it uses.
+
+On a real phone, expose the backend through a tunnel and pass its address:
+
+```bash
+brew install cloudflared
+cloudflared tunnel --url http://localhost:8000    # prints https://<name>.trycloudflare.com
+fvm flutter run --dart-define=API_BASE_URL=https://<name>.trycloudflare.com
+```
+
+To try automatic start and stop without riding, simulate a route: in the iOS Simulator, **Features → Location → City Bicycle Ride**; in the Android emulator, **Extended controls → Location → Routes**. Switch the location back to a fixed point, and the ride ends 3 minutes later.
 
 ## API
 

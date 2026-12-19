@@ -6,7 +6,9 @@ plugins {
 
 android {
     namespace = "com.divyesh.ride_tracking_app"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler 13 must be compiled against SDK 37. This only affects which APIs
+    // the code can see; minSdk and targetSdk below keep the app's runtime behaviour.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
